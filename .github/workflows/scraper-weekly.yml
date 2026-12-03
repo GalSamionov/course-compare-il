@@ -38,6 +38,9 @@ jobs:
       MODE: ${{ inputs.mode || 'run' }}
       ONLY: ${{ inputs.only || '' }}
       REEXTRACT: ${{ inputs.reextract && 'true' || 'false' }}
+      # אישור אוטומטי של קורסים חדשים (scraper/lamadti_scraper/autoapprove.py, ההחלטה 7 מ-29.11.2026).
+      # כבוי עד שגל מאשר את הכללים. הפעלה: gh variable set SCRAPER_AUTO_APPROVE --body true
+      AUTO_APPROVE: ${{ vars.SCRAPER_AUTO_APPROVE || 'false' }}
       # הכתובת של הפרויקט בענן אינה סוד (היא גם ב-docs/STATUS.md). המפתחות רק ב-GitHub Secrets,
       # ו-GitHub מסתיר אותם ביומן. הסקריפט מדפיס רק את הכתובת והמספרים.
       SUPABASE_URL: https://bndxpogjvzhouoljiwrc.supabase.co
@@ -82,6 +85,7 @@ jobs:
           case "$ONLY" in *[!a-z0-9\ -]*) echo "::error::only: slugs separated by spaces"; exit 1 ;; esac
           EXTRA=""
           if [ "$REEXTRACT" = "true" ]; then EXTRA="--reextract"; fi
+          if [ "$AUTO_APPROVE" = "true" ]; then EXTRA="$EXTRA --auto-approve"; fi
           uv run python -m lamadti_scraper run --workers 8 --trigger ${{ github.event_name == 'schedule' && 'schedule' || 'manual' }} ${ONLY:+--only $ONLY} $EXTRA
 
       - name: Check extraction against the sample pages

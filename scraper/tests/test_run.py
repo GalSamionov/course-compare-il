@@ -277,3 +277,40 @@ def test_a_page_the_database_rejects_does_not_stop_the_run():
     assert db.finished == ("completed", None)
     saved = [p for p in db.payloads if "rejected" not in p]
     assert len(saved) == len(db.payloads) - 1 and saved  # כל השאר נשמרו
+
+
+def _demo_run(db, auto_approve):
+    from lamadti_scraper.extract import ReplayExtractor
+    from lamadti_scraper.fixtures import FIXTURES
+    from tests.fixtures import specs
+
+    with serve_fixtures() as site:
+        config = Config([InstitutionConfig(slug="scraper-demo", website=site.base + "/", categories=tuple(specs.CATEGORIES))])
+        return run_scraper(
+            config=config, db=db, extractor=ReplayExtractor(FIXTURES / "extractions"), today=date(2026, 11, 14),
+            trigger="local", limiter=HostLimiter(local_interval=0.0), workers=1, auto_approve=auto_approve, log=lambda _: None,
+        )
+
+
+def test_without_the_switch_every_new_course_waits_for_gal():
+    from tests.fixtures import specs
+    from tests.memory_db import MemoryDb
+
+    db = MemoryDb(list(specs.CATEGORIES))
+    summary = _demo_run(db, auto_approve=False)
+    assert summary.status == "completed"
+    assert db.course_rows and all(c["status"] == "draft" for c in db.course_rows.values())
+
+
+def test_with_the_switch_clear_new_courses_go_up_and_the_rest_wait():
+    """עם --auto-approve: חלק מהטיוטות עולות לבד, וכל מה שעלה עבר את הכללים. שאר הפריטים נשארים בתור."""
+    from tests.fixtures import specs
+    from tests.memory_db import MemoryDb
+
+    db = MemoryDb(list(specs.CATEGORIES))
+    summary = _demo_run(db, auto_approve=True)
+    report = summary.report["institutions"]["scraper-demo"]
+    statuses = [c["status"] for c in db.course_rows.values()]
+    assert report["courses_auto_approved"] == statuses.count("active") > 0
+    assert report["courses_auto_approved"] + report["courses_held"] == len(statuses)
+    assert all(q["status"] in ("pending", "superseded") for q in db.queue if q["kind"] != "new_course")

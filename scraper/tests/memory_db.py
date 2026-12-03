@@ -49,6 +49,17 @@ class MemoryDb:
 
     # ===== כתיבה, כמו scraper_apply_page =====
 
+    def approve_new_course(self, course_id):
+        """כמו approve_course_change על פריט new_course: הטיוטה עולה לאתר."""
+        n = 0
+        for item in self.queue:
+            if item["status"] == "pending" and item["kind"] == "new_course" and item["course_id"] == course_id:
+                item["status"] = "approved"
+                n += 1
+        if n:
+            self.course_rows[course_id]["status"] = "active"
+        return n
+
     def start_run(self, trigger, model):
         self.run_id += 1
         return self.run_id
@@ -102,7 +113,7 @@ class MemoryDb:
             if course_id is None and item["kind"] != "fetch_failed":
                 continue
             queued += self._enqueue(url, course_id, item)
-        return {"auto": auto, "queued": queued}
+        return {"auto": auto, "queued": queued, "course_id": course_id}
 
     def mark_missing(self, run_id, institution_id, seen):
         return 0

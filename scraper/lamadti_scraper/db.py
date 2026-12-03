@@ -133,6 +133,19 @@ class Db:
     def apply_page(self, run_id: int, payload: dict[str, Any]) -> dict[str, Any]:
         return self.rpc("scraper_apply_page", {"p_run_id": run_id, "p_page": payload})
 
+    def approve_new_course(self, course_id: str) -> int:
+        """אישור אוטומטי של טיוטה (autoapprove.py): דרך approve_course_change, כמו כפתור האישור ב-/admin.
+        המאשר הוא המנהל הראשון. מחזיר כמה פריטים אושרו."""
+        if not getattr(self, "_admin_id", None):
+            admins = self.select("admins", {"select": "user_id", "order": "added_at"})
+            if not admins:
+                raise DbError("no admin to approve with")
+            self._admin_id = admins[0]["user_id"]
+        items = self.select("course_change_queue", {"select": "id", "course_id": f"eq.{course_id}", "kind": "eq.new_course", "status": "eq.pending"})
+        for item in items:
+            self.rpc("approve_course_change", {"p_queue_id": item["id"], "p_admin_id": self._admin_id})
+        return len(items)
+
     def mark_missing(self, run_id: int, institution_id: str, seen_urls: list[str]) -> int:
         return int(self.rpc("scraper_mark_missing", {"p_run_id": run_id, "p_institution_id": institution_id, "p_seen_urls": seen_urls}))
 
