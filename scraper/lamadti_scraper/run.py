@@ -13,7 +13,8 @@ from datetime import date, datetime, timezone
 from typing import Any, Callable
 
 from .config import Config, InstitutionConfig
-from .db import Db
+from .autoapprove import hold_reasons
+from .db import Db, DbError
 from .decide import PagePlan, PageState, decide_changed
 from .discover import Discovery, discover
 from .extract import Extractor, ExtractionFailed, ModelUnavailable, PageInput
@@ -331,6 +332,19 @@ def decide_new_pages(pages: list[NewPage], work: InstitutionWork, today: date, m
     return plans, joined
 
 
+def approve_if_clear(db: Any, plan: PagePlan, course_id: str, today: date, counts: Counter, errors: list[str]) -> None:
+    """קורס חדש שעובר את כל הכללים (autoapprove.py) עולה לאתר. אחר נשאר בתור לגל. תקלה באישור לא מפילה את הריצה."""
+    item = next((q for q in plan.queue if q["kind"] == "new_course"), None)
+    if item is None or hold_reasons(item, str((plan.new_course or {}).get("title", "")), today):
+        counts["courses_held"] += 1
+        return
+    try:
+        counts["courses_auto_approved"] += int(db.approve_new_course(course_id) > 0)
+    except DbError as error:
+        errors.append(f"{plan.url}: auto approve: {str(error)[:200]}")
+        counts["courses_held"] += 1
+
+
 def _counts_payload(counts: Counter) -> dict[str, int]:
     keys = (
         "pages_checked", "pages_unchanged", "pages_changed", "pages_new", "pages_failed", "pages_skipped",
@@ -349,6 +363,7 @@ def run_scraper(
     limiter: HostLimiter | None = None,
     workers: int = DEFAULT_WORKERS,
     reextract: bool = False,
+    auto_approve: bool = False,
     fetcher_factory: Callable[[HostLimiter], Any] = Fetcher,
     log: Callable[[str], None] = print,
 ) -> RunSummary:
@@ -359,7 +374,7 @@ def run_scraper(
     limiter = limiter or HostLimiter()
     ids = db.institution_ids([i.slug for i in config.institutions])
     all_categories = db.categories()
-    report: dict[str, Any] = {"institutions": {}, "skipped_institutions": {}, "created_institutions": [], "dropped_categories": {}, "reextract": reextract}
+    report: dict[str, Any] = {"institutions": {}, "skipped_institutions": {}, "created_institutions": [], "dropped_categories": {}, "reextract": reextract, "auto_approve": auto_approve}
     works: list[InstitutionWork] = []
     ready: list[tuple[InstitutionConfig, tuple[str, ...]]] = []
     for inst in config.institutions:
@@ -437,9 +452,18 @@ def run_scraper(
         for result in results:
             inst_counts = result.counts
             for plan in result.plans:
-                outcome = db.apply_page(run_id, plan.payload(result.institution_id))
+                try:
+                    outcome = db.apply_page(run_id, plan.payload(result.institution_id))
+                except DbError as error:
+                    # דף אחד שהמסד דוחה (למשל slug שכבר קיים) לא מפיל את הריצה, ולא מבטל את כל מה שכבר חולץ
+                    # מהמודל (הריצה המלאה ב-19.11.2026 נפלה כך באמצע השמירה). הדף נרשם בדוח, ונבדק שוב בשבוע הבא.
+                    result.errors.append(f"{plan.url}: {str(error)[:200]}")
+                    inst_counts["pages_failed"] += 1
+                    continue
                 inst_counts["changes_auto"] += int(outcome.get("auto", 0))
                 inst_counts["changes_queued"] += int(outcome.get("queued", 0))
+                if auto_approve and plan.new_course and outcome.get("course_id"):
+                    approve_if_clear(db, plan, str(outcome["course_id"]), today, inst_counts, result.errors)
             known = set(p for p, s in next(w for w in works if w.id == result.institution_id).pages.items() if s.state == "active")
             # רק הדפים המוכרים שנמצאו: מפת אתר יכולה להכיל מאות אלפי כתובות, והמסד צריך רק את אלה.
             seen_known = sorted(known & set(result.discovery.seen)) + [p.url for p in result.plans if p.url not in known]
@@ -454,6 +478,8 @@ def run_scraper(
                 "sources": result.discovery.sources,
                 "errors": result.errors[:20],
                 "reextracted": int(inst_counts.get("pages_reextracted", 0)),
+                "courses_auto_approved": int(inst_counts.get("courses_auto_approved", 0)),
+                "courses_held": int(inst_counts.get("courses_held", 0)),
                 **_counts_payload(inst_counts),
             }
     except Exception as error:

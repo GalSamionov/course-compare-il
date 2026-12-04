@@ -2,6 +2,7 @@
 
 run              הריצה השבועית. צריך SUPABASE_SECRET_KEY, ANTHROPIC_API_KEY, ו-SUPABASE_URL (או NEXT_PUBLIC_SUPABASE_URL).
                  --reextract: גם דפים שלא השתנו, של קורסים שמוצגים באתר (אחרי שינוי בהנחיה למודל).
+                 --auto-approve: קורס חדש שעובר את הכללים ב-autoapprove.py עולה לאתר לבד. השאר נשאר בתור.
 demo            שלושה שבועות של אתר הדוגמה מול המסד המקומי, עם חילוץ מוקלט. בלי מפתח Anthropic.
 discover         גילוי בלבד, בלי מודל ובלי מסד: כמה דפים נמצאו לכל מוסד ומאיפה. לכיוון ההגדרות.
 check-fixtures   חילוץ אמיתי עם Claude של 20 דפי הדוגמה, מול החילוץ הצפוי. בלי מסד.
@@ -52,7 +53,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     db = _db_from_env()
     print(f"target: {db.url}")
     try:
-        summary = run_scraper(config=config, db=db, extractor=extractor, today=date.today(), trigger=args.trigger, workers=args.workers, reextract=args.reextract)
+        summary = run_scraper(config=config, db=db, extractor=extractor, today=date.today(), trigger=args.trigger, workers=args.workers, reextract=args.reextract, auto_approve=args.auto_approve)
     except SchemaMissing as error:
         print(f"::warning::המיגרציה של האוסף עוד לא הוחלה על המסד הזה ({error}). דילוג.")
         return 0
@@ -112,6 +113,11 @@ def main(argv: list[str] | None = None) -> int:
         "--reextract",
         action="store_true",
         help="לשלוח שוב למודל גם דפים שלא השתנו, של קורסים שמוצגים באתר. אחרי שינוי בהנחיה לחילוץ",
+    )
+    run.add_argument(
+        "--auto-approve",
+        action="store_true",
+        help="קורס חדש שעובר את הכללים (autoapprove.py) עולה לאתר לבד. שינויים בקורס קיים תמיד נשארים לגל",
     )
     run.set_defaults(func=cmd_run)
     demo = sub.add_parser("demo")
